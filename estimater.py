@@ -156,9 +156,10 @@ class FoundationPose:
     return center.reshape(3)
 
 
-  def register(self, K, rgb, depth, ob_mask, ob_id=None, glctx=None, iteration=5):
+  def register(self, K, rgb, depth, ob_mask, ob_id=None, glctx=None, iteration=5, trajectory=None):
     '''Copmute pose from given pts to self.pcd
     @pts: (N,3) np array, downsampled scene points
+    @trajectory: optional output dict for this registration, in original candidate order.
     '''
     set_seed(0)
     logging.info('Welcome')
@@ -182,6 +183,9 @@ class FoundationPose:
 
     normal_map = None
     valid = (depth>=0.001) & (ob_mask>0)
+    if trajectory is not None:
+      trajectory.clear()
+      trajectory['valid_depth_ratio'] = float(valid.sum()) / max(1, int((ob_mask>0).sum()))
     if valid.sum()<4:
       logging.info(f'valid too small, return')
       pose = np.eye(4)
@@ -212,7 +216,8 @@ class FoundationPose:
     logging.info(f"after viewpoint, add_errs min:{add_errs.min()}")
 
     xyz_map = depth2xyzmap(depth, K)
-    poses, vis = self.refiner.predict(mesh=self.mesh, mesh_tensors=self.mesh_tensors, rgb=rgb, depth=depth, K=K, ob_in_cams=poses.data.cpu().numpy(), normal_map=normal_map, xyz_map=xyz_map, glctx=self.glctx, mesh_diameter=self.diameter, iteration=iteration, get_vis=self.debug>=2)
+    trace_args = {'pose_history': []} if trajectory is not None else {}
+    poses, vis = self.refiner.predict(mesh=self.mesh, mesh_tensors=self.mesh_tensors, rgb=rgb, depth=depth, K=K, ob_in_cams=poses.data.cpu().numpy(), normal_map=normal_map, xyz_map=xyz_map, glctx=self.glctx, mesh_diameter=self.diameter, iteration=iteration, get_vis=self.debug>=2, **trace_args)
     if vis is not None:
       imageio.imwrite(f'{self.debug_dir}/vis_refiner.png', vis)
 
@@ -224,6 +229,10 @@ class FoundationPose:
     logging.info(f"final, add_errs min:{add_errs.min()}")
 
     ids = torch.as_tensor(scores).argsort(descending=True)
+    if trajectory is not None:
+      trajectory['pose_history'] = torch.stack(trace_args['pose_history']).cpu().numpy()
+      trajectory['scores'] = scores.detach().cpu().numpy()
+      trajectory['best_id'] = int(ids[0].item())
     logging.info(f'sort ids:{ids}')
     scores = scores[ids]
     poses = poses[ids]

@@ -147,10 +147,11 @@ class PoseRefinePredictor:
 
 
   @torch.inference_mode()
-  def predict(self, rgb, depth, K, ob_in_cams, xyz_map, normal_map=None, get_vis=False, mesh=None, mesh_tensors=None, glctx=None, mesh_diameter=None, iteration=5):
+  def predict(self, rgb, depth, K, ob_in_cams, xyz_map, normal_map=None, get_vis=False, mesh=None, mesh_tensors=None, glctx=None, mesh_diameter=None, iteration=5, pose_history=None):
     '''
     @rgb: np array (H,W,3)
     @ob_in_cams: np array (N,4,4)
+    @pose_history: optional list of centered-mesh poses, starting at iteration 0.
     '''
     torch.set_default_tensor_type('torch.cuda.FloatTensor')
     logging.info(f'ob_in_cams:{ob_in_cams.shape}')
@@ -167,7 +168,8 @@ class PoseRefinePredictor:
     bs = 1024
 
     B_in_cams = torch.as_tensor(ob_centered_in_cams, device='cuda', dtype=torch.float)
-
+    if pose_history is not None:
+      pose_history.append(B_in_cams.clone())
 
     if mesh_tensors is None:
       mesh_tensors = make_mesh_tensors(mesh_centered)
@@ -232,6 +234,9 @@ class PoseRefinePredictor:
         B_in_cams.append(B_in_cam)
 
       B_in_cams = torch.cat(B_in_cams, dim=0).reshape(len(ob_in_cams),4,4)
+      if pose_history is not None:
+        # Snapshot the complete candidate set, not just the last minibatch.
+        pose_history.append(B_in_cams.clone())
 
     B_in_cams_out = B_in_cams@torch.tensor(tf_to_center[None], device='cuda', dtype=torch.float)
     torch.cuda.empty_cache()

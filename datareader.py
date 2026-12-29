@@ -392,13 +392,7 @@ class LinemodOcclusionReader(BopBaseReader):
     self.load_symmetry_tfs()
 
   def get_gt_mesh_file(self, ob_id):
-    root = self.base_dir
-    while 1:
-      if os.path.exists(f'{root}/lm_models'):
-        mesh_dir = f'{root}/lm_models/models/obj_{ob_id:06d}.ply'
-        break
-      else:
-        root = os.path.abspath(f'{root}/../')
+    mesh_dir = f'{BOP_DIR}/lm_models/models/obj_{ob_id:06d}.ply'
     return mesh_dir
 
 

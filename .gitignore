@@ -152,6 +152,7 @@ dmypy.json
 .pyre/
 
 # Datasets
+/pose_trajectory_lmo/
 data/
 logs/
 !BundleTrack/XMem/inference/data
