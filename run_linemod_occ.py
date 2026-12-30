@@ -110,7 +110,7 @@ def run_pose_estimation_worker(reader, i_frames, est:FoundationPose=None, debug=
   return result
 
 
-def run_pose_estimation():
+def run_pose_estimation(ablation=None):
   wp.force_load(device='cuda')
   reader_tmp = LinemodOcclusionReader(f'{opt.linemod_occ_dir}/lmo_test_all/test/000002')
 
@@ -128,6 +128,10 @@ def run_pose_estimation():
   frame_indices = range(total)
   if 0 < opt.num_frames < total:
     frame_indices = np.linspace(0, total - 1, opt.num_frames, dtype=int).tolist()
+  if ablation is not None:
+    from pose_selection.lmo import run_ablation
+    return run_ablation(reader_tmp, frame_indices, est, ablation, opt.eval_models)
+
   writer = None
   if opt.save_trajectory:
     from lmo_trajectory import LmoTrajectoryWriter
@@ -177,6 +181,10 @@ if __name__=='__main__':
   parser.add_argument('--ref_view_dir', type=str, default="/mnt/9a72c439-d0a7-45e8-8d20-d7a235d02763/DATASET/YCB_Video/bowen_addon/ref_views_16")
   parser.add_argument('--debug', type=int, default=0)
   parser.add_argument('--debug_dir', type=str, default=f'{code_dir}/debug')
+  parser.add_argument('--config', help='First-round ablation YAML. Defaults to param/lmo.yaml with --experiment')
+  parser.add_argument('--experiment', help='all or one group in the YAML, e.g. soft_16')
+  parser.add_argument('--output_dir', help='Override the ablation results root')
+  parser.add_argument('--eval_models', help='Optional BOP models_eval directory or lmo_models.zip')
   parser.add_argument('--save_trajectory', type=int, choices=(0, 1), nargs='?', const=1, default=0,
                       help='Save one candidate trajectory NPZ per valid frame/object pair')
   parser.add_argument('--trajectory_dir', default=f'{code_dir}/pose_trajectory_lmo',
@@ -184,6 +192,21 @@ if __name__=='__main__':
   parser.add_argument('--num_frames', type=int, default=None,
                       help='Number of evenly spaced images across the scene (-1: all, default: 5 with trajectory capture, otherwise all)')
   opt = parser.parse_args()
+  ablation = None
+  if opt.config or opt.experiment:
+    if opt.save_trajectory or opt.use_reconstructed_mesh:
+      parser.error('The LM-O ablation uses CAD meshes and does not capture trajectories')
+    from pose_selection.config import load_config
+    try:
+      ablation = load_config(opt.config or f'{code_dir}/param/lmo.yaml',
+                             opt.experiment or 'all', opt.num_frames, opt.output_dir)
+    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
+      parser.error(f'Invalid ablation configuration: {exc}')
+    opt.num_frames = ablation['num_frames']
+    if not BOP_DIR:
+      parser.error('Set BOP_DIR to the directory containing lm_models/models/')
+  elif opt.output_dir or opt.eval_models:
+    parser.error('--output_dir and --eval_models require --experiment or --config')
   if opt.num_frames is None:
     opt.num_frames = 5 if opt.save_trajectory else -1
   if opt.num_frames == 0 or opt.num_frames < -1:
@@ -192,4 +215,4 @@ if __name__=='__main__':
 
   detect_type = 'mask'   # mask / box / detected
 
-  run_pose_estimation()
+  run_pose_estimation(ablation)

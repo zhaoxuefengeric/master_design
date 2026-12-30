@@ -1,0 +1,65 @@
+# LM-O 第一轮候选筛选实验
+
+在 Linux 服务器的工程根目录使用原有 FoundationPose 环境、权重和已编译的 mycpp。
+沿用原工程的 BOP_DIR 设置。以下示例假定工程下有 bop_datasets/lm_models/models
+以及 bop_datasets/lmo/lmo_test_all/test/000002。数据放在其他位置时修改这两个路径。
+
+```bash
+export BOP_DIR="$PWD/bop_datasets"
+LMO="$BOP_DIR/lmo"
+python run_linemod_occ.py --linemod_occ_dir "$LMO" --experiment all --num_frames 5
+```
+
+## 实验配置
+
+默认读取 param/lmo.yaml。只传 --config 时运行该文件中的全部组。
+不传 --experiment 和 --config 时走原有的 LM-O 入口。
+不在消融实验中使用 --save_trajectory 或 --use_reconstructed_mesh。
+
+| --experiment | 首轮筛选 | 后续四轮及 ScoreNet 的输入数量 |
+|---|---|---:|
+| delta_r_32 | ΔR 降序 | 32 |
+| delta_r_16 | ΔR 降序 | 16 |
+| delta_r_8 | ΔR 降序 | 8 |
+| soft_32 | ΔR 加位姿软抑制 | 32 |
+| soft_16 | ΔR 加位姿软抑制 | 16 |
+| soft_8 | ΔR 加位姿软抑制 | 8 |
+| all | 按同一份图像列表依次运行全部组 | 各组独立执行完整推理 |
+
+```bash
+# 单组，200 张图
+python run_linemod_occ.py --linemod_occ_dir "$LMO" --experiment soft_16 --num_frames 200
+
+# 全部六组，1000 张图
+python run_linemod_occ.py --linemod_occ_dir "$LMO" --experiment all --num_frames 1000
+
+# 完整场景，自定义配置及输出根目录
+python run_linemod_occ.py --linemod_occ_dir "$LMO" --config param/lmo.yaml --experiment all --num_frames -1 --output_dir experiment_results
+```
+
+使用 --num_frames 覆盖 YAML 的 num_frames，默认 5，正数表示从整个场景等间隔抽取图像。
+initial_candidates 默认 63，按原始候选编号等间隔取整，复用离线分析的采样方式。
+keep_after_iteration 的列表长度为总轮数。本轮实验只在首轮更新后筛选一次，
+后续数量必须保持不变。比如 [16,16,16,16,16] 对应 Refiner 输入 [63,16,16,16,16]。
+三个 K 都直接从 63 个候选中选取。
+
+soft_pose 在 63 个候选内按对称感知的 ΔR 排名，优先数值大的候选。
+第一名直接保留，后续按基础分减去与已选集合的最大相似度惩罚逐个选取。
+strength 为抑制强度 λ，sigma_rotation_deg 是更新后旋转距离的尺度（度），
+sigma_translation_ratio 是平移更新向量距离的尺度（物体直径的倍数）。
+默认 0.5、45、0.2。为比较不同 K，默认三组使用同一套参数。
+
+## 结果
+
+每次运行在输出根目录新建时间戳目录，不保存完整轨迹，不复用以前的结果。主要文件如下。
+
+- 每组的 `<实验名>/linemod_occ_res.yml` 保存最终位姿，层级为场景、帧号字符串、物体编号，位姿为原 CAD 到相机的 4×4 矩阵，平移单位为米。可单独交给原来的评价流程。
+- config.yaml 记录实际参数、帧号列表、初始候选编号、模型及评价网格来源。
+- instances.csv 包含状态、候选原始编号、ScoreNet 最佳编号和最终位姿。仅处理场景 GT 中存在的物体。缺失或空掩码在 YML 中写单位矩阵，无效深度保留原有回退位姿。CSV 中这些状态不计入有效实例统计。
+- summary.csv 为各组汇总，per_object.csv 按物体统计。coverage_pct 为至少一个最终候选正确的百分比，top1_pct 为 ScoreNet 选出的最终位姿正确的百分比。使用 GT 可见掩码和 ADD(-S) < 0.1D，eggbox、glue 使用从估计点到真值点的 ADD-S。
+- mean_ms 为同步后的 register 平均耗时，含首轮筛选和 ScoreNet，不含读取图像、评价和写文件。peak_allocated_mib 为 PyTorch 峰值已分配显存。每组前 warmup_instances 个有效实例仅排除在计时及显存统计外。比较速度时使用默认 --debug 0。
+
+如需与旧离线分析使用同一套评价顶点，可额外传入
+`--eval_models /实际路径/lmo_models.zip` 或 `--eval_models /实际路径/models_eval`。
+未指定时优先使用 $BOP_DIR/lm_models/models_eval，若不存在则使用推理 CAD 顶点。
+最终以服务器上的统一评估流程为准。

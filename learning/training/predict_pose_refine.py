@@ -147,7 +147,7 @@ class PoseRefinePredictor:
 
 
   @torch.inference_mode()
-  def predict(self, rgb, depth, K, ob_in_cams, xyz_map, normal_map=None, get_vis=False, mesh=None, mesh_tensors=None, glctx=None, mesh_diameter=None, iteration=5, pose_history=None):
+  def predict(self, rgb, depth, K, ob_in_cams, xyz_map, normal_map=None, get_vis=False, mesh=None, mesh_tensors=None, glctx=None, mesh_diameter=None, iteration=5, pose_history=None, first_round_selector=None):
     '''
     @rgb: np array (H,W,3)
     @ob_in_cams: np array (N,4,4)
@@ -181,7 +181,8 @@ class PoseRefinePredictor:
     if not isinstance(trans_normalizer, float):
       trans_normalizer = torch.as_tensor(list(trans_normalizer), device='cuda', dtype=torch.float).reshape(1,3)
 
-    for _ in range(iteration):
+    for step in range(iteration):
+      before = B_in_cams
       logging.info("making cropped data")
       pose_data = make_crop_data_batch(self.cfg.input_resize, B_in_cams, mesh_centered, rgb_tensor, depth_tensor, K, crop_ratio=crop_ratio, normal_map=normal_map, xyz_map=xyz_map_tensor, cfg=self.cfg, glctx=glctx, mesh_tensors=mesh_tensors, dataset=self.dataset, mesh_diameter=mesh_diameter)
       B_in_cams = []
@@ -233,7 +234,15 @@ class PoseRefinePredictor:
         B_in_cam = egocentric_delta_pose_to_pose(pose_data.poseA[b:b+bs], trans_delta=trans_delta, rot_mat_delta=rot_mat_delta)
         B_in_cams.append(B_in_cam)
 
-      B_in_cams = torch.cat(B_in_cams, dim=0).reshape(len(ob_in_cams),4,4)
+      B_in_cams = torch.cat(B_in_cams, dim=0).reshape(len(before),4,4)
+      if step == 0 and first_round_selector is not None:
+        keep = first_round_selector(before, B_in_cams)
+        B_in_cams = B_in_cams.index_select(0, keep)
+        if get_vis:
+          ob_centered_in_cams = before.index_select(0, keep)
+        if iteration == 1 and len(before) <= bs:
+          trans_delta = trans_delta.index_select(0, keep)
+          rot_mat_delta = rot_mat_delta.index_select(0, keep)
       if pose_history is not None:
         # Snapshot the complete candidate set, not just the last minibatch.
         pose_history.append(B_in_cams.clone())

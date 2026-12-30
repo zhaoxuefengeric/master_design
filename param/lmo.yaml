@@ -1,0 +1,19 @@
+# 第一轮直接从 63 个候选筛选。各列表为每轮更新后保留的数量。
+# 本实验仅首轮筛选，后四轮保持不变，列表长度就是 Refiner 迭代次数。
+initial_candidates: 63
+num_frames: 5                 # --num_frames 优先，-1 为整场景
+warmup_instances: 3           # 每组仅计时统计跳过前 3 个有效实例
+output_dir: experiment_results
+
+suppression:
+  strength: 0.5
+  sigma_rotation_deg: 45.0
+  sigma_translation_ratio: 0.2  # 按 BOP 模型直径归一化
+
+experiments:
+  delta_r_32: {method: delta_r, keep_after_iteration: [32, 32, 32, 32, 32]}
+  delta_r_16: {method: delta_r, keep_after_iteration: [16, 16, 16, 16, 16]}
+  delta_r_8:  {method: delta_r, keep_after_iteration: [8, 8, 8, 8, 8]}
+  soft_32: {method: soft_pose, keep_after_iteration: [32, 32, 32, 32, 32]}
+  soft_16: {method: soft_pose, keep_after_iteration: [16, 16, 16, 16, 16]}
+  soft_8:  {method: soft_pose, keep_after_iteration: [8, 8, 8, 8, 8]}

@@ -156,11 +156,16 @@ class FoundationPose:
     return center.reshape(3)
 
 
-  def register(self, K, rgb, depth, ob_mask, ob_id=None, glctx=None, iteration=5, trajectory=None):
+  def register(self, K, rgb, depth, ob_mask, ob_id=None, glctx=None, iteration=5, trajectory=None, selector=None):
     '''Copmute pose from given pts to self.pcd
     @pts: (N,3) np array, downsampled scene points
     @trajectory: optional output dict for this registration, in original candidate order.
     '''
+    if selector is not None:
+      if trajectory is not None:
+        raise ValueError("Fixed-size trajectory capture cannot be used with first-round selection")
+      selector.kept_ids = None  # Also reset for early returns on invalid depth.
+      iteration = len(selector.schedule)
     set_seed(0)
     logging.info('Welcome')
 
@@ -205,6 +210,8 @@ class FoundationPose:
     self.ob_mask = ob_mask
 
     poses = self.generate_random_pose_hypo(K=K, rgb=rgb, depth=depth, mask=ob_mask, scene_pts=None)
+    if selector is not None:
+      poses = selector.initialize(poses)
     poses = poses.data.cpu().numpy()
     logging.info(f'poses:{poses.shape}')
     center = self.guess_translation(depth=depth, mask=ob_mask, K=K)
@@ -217,10 +224,14 @@ class FoundationPose:
 
     xyz_map = depth2xyzmap(depth, K)
     trace_args = {'pose_history': []} if trajectory is not None else {}
+    if selector is not None:
+      trace_args['first_round_selector'] = selector
     poses, vis = self.refiner.predict(mesh=self.mesh, mesh_tensors=self.mesh_tensors, rgb=rgb, depth=depth, K=K, ob_in_cams=poses.data.cpu().numpy(), normal_map=normal_map, xyz_map=xyz_map, glctx=self.glctx, mesh_diameter=self.diameter, iteration=iteration, get_vis=self.debug>=2, **trace_args)
     if vis is not None:
       imageio.imwrite(f'{self.debug_dir}/vis_refiner.png', vis)
 
+    if selector is not None and (selector.kept_ids is None or len(poses) != selector.k):
+      raise RuntimeError("Unexpected number of ScoreNet candidates")
     scores, vis = self.scorer.predict(mesh=self.mesh, rgb=rgb, depth=depth, K=K, ob_in_cams=poses.data.cpu().numpy(), normal_map=normal_map, mesh_tensors=self.mesh_tensors, glctx=self.glctx, mesh_diameter=self.diameter, get_vis=self.debug>=2)
     if vis is not None:
       imageio.imwrite(f'{self.debug_dir}/vis_score.png', vis)
