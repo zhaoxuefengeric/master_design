@@ -155,6 +155,8 @@ dmypy.json
 tests/
 pose_trajectory_lmo/
 zxf_utils/
+bop_dataset/
+
 data/
 logs/
 !BundleTrack/XMem/inference/data
