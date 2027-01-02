@@ -27,6 +27,17 @@ class FirstRoundSelector:
             raise ValueError("Expected a positive BOP model diameter in mm")
         self.sym = [torch.as_tensor(s, dtype=torch.float64, device=grid.device).reshape(4, 4)[:3, :3]
                     for s in model_info.get("symmetries_discrete", [])]
+        # For BOP symmetry C(axis) @ D, the minimum angular distance over C
+        # equals the angle between A @ D.T @ axis and B @ axis.
+        self.axes = []
+        for continuous in model_info.get("symmetries_continuous", []):
+            axis = np.asarray(continuous["axis"], dtype=np.float64).reshape(3)
+            norm = np.linalg.norm(axis)
+            if not np.isfinite(norm) or norm == 0:
+                raise ValueError("Invalid continuous symmetry axis")
+            axis = torch.as_tensor(axis / norm, device=grid.device)
+            self.axes.append((axis, axis))
+            self.axes.extend((s.T @ axis, axis) for s in self.sym)
         self.initial_ids = torch.as_tensor(sample_ids(len(grid), cfg["initial_candidates"]),
                                            device=grid.device, dtype=torch.long)
         self.kept_ids = None
@@ -45,6 +56,9 @@ class FirstRoundSelector:
         best = (a*b).sum((1,2))
         for s in self.sym:
             best = torch.maximum(best, (a*(b @ s)).sum((1,2)))
+        for left, right in self.axes:
+            cosine = ((a @ left) * (b @ right)).sum(1)
+            best = torch.maximum(best, 1 + 2 * cosine)
         angle = _degrees(best)
         order = torch.argsort(angle, descending=True, stable=True)
         if self.method == "delta_r" or self.options["strength"] == 0:
@@ -66,6 +80,9 @@ class FirstRoundSelector:
         for s in self.sym:
             alt = flat @ (rotation @ s).flatten(1).T
             trace = torch.maximum(trace, torch.maximum(alt,alt.T))
+        for left, right in self.axes:
+            alt = 1 + 2 * ((rotation @ left) @ (rotation @ right).T)
+            trace = torch.maximum(trace, torch.maximum(alt, alt.T))
         t = translation.index_select(0,order)/self.diameter
         dt2 = (t[:,None,:]-t[None,:,:]).square().sum(-1)
         opt = self.options

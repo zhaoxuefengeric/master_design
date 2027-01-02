@@ -20,6 +20,7 @@ from estimater import *
 code_dir = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(f'{code_dir}/mycpp/build')
 import yaml
+from pose_selection.config import add_ablation_args, parse_ablation
 
 
 
@@ -87,9 +88,8 @@ def run_pose_estimation_worker(reader, i_frames, est:FoundationPose=None, debug=
   return result
 
 
-def run_pose_estimation():
+def run_pose_estimation(ablation=None):
   wp.force_load(device='cuda')
-  reader_tmp = TlessReader(f'{opt.tless_dir}/test_primesense/000001')
 
   debug = opt.debug
   use_reconstructed_mesh = opt.use_reconstructed_mesh
@@ -99,6 +99,11 @@ def run_pose_estimation():
   glctx = dr.RasterizeCudaContext()
   mesh_tmp = trimesh.primitives.Box(extents=np.ones((3)), transform=np.eye(4)).to_mesh()
   est = FoundationPose(model_pts=mesh_tmp.vertices.copy(), model_normals=mesh_tmp.vertex_normals.copy(), symmetry_tfs=None, mesh=mesh_tmp, scorer=None, refiner=None, glctx=glctx, debug_dir=debug_dir, debug=debug)
+  if ablation is not None:
+    from pose_selection.ablation import run_dataset
+    return run_dataset('tless', opt.tless_dir, TlessReader, est, ablation, opt.eval_models)
+
+  reader_tmp = TlessReader(f'{opt.tless_dir}/test_primesense/000001')
   for vid_id in reader_tmp.vid_ids:
     for ob_id in reader_tmp.ob_ids:
       ob_id = int(ob_id)
@@ -136,14 +141,16 @@ def run_pose_estimation():
 if __name__=='__main__':
   parser = argparse.ArgumentParser()
   code_dir = os.path.dirname(os.path.realpath(__file__))
-  parser.add_argument('--tless_dir', type=str, default="/mnt/9a72c439-d0a7-45e8-8d20-d7a235d02763/DATASET/LINEMOD", help="linemod root dir")
+  parser.add_argument('--tless_dir', type=str, default=os.path.join(BOP_DIR or 'bop_datasets', 'tless'), help="T-LESS root containing test_primesense and models_cad")
   parser.add_argument('--use_reconstructed_mesh', type=int, default=0)
   parser.add_argument('--ref_view_dir', type=str, default="/mnt/9a72c439-d0a7-45e8-8d20-d7a235d02763/DATASET/YCB_Video/bowen_addon/ref_views_16")
   parser.add_argument('--debug', type=int, default=0)
   parser.add_argument('--debug_dir', type=str, default=f'{code_dir}/debug')
+  add_ablation_args(parser, 'tless')
   opt = parser.parse_args()
+  ablation = parse_ablation(parser, opt, 'tless')
   set_seed(0)
 
   detect_type = 'mask'   # mask / box / detected
 
-  run_pose_estimation()
+  run_pose_estimation(ablation)

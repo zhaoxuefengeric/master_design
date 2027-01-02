@@ -9,6 +9,7 @@
 
 from Utils import *
 import json,os,sys
+from pathlib import Path
 
 
 BOP_LIST = ['lmo','tless','ycbv','hb','tudl','icbin','itodd']
@@ -163,11 +164,13 @@ class BopBaseReader:
     self.zfar = zfar
 
     self.K_table = {}
+    self.depth_scales = {}
     with open(f'{self.base_dir}/scene_camera.json','r') as ff:
       info = json.load(ff)
     for k in info:
       self.K_table[f'{int(k):06d}'] = np.array(info[k]['cam_K']).reshape(3,3)
       self.bop_depth_scale = info[k]['depth_scale']
+      self.depth_scales[f'{int(k):06d}'] = self.bop_depth_scale
 
     if os.path.exists(f'{self.base_dir}/scene_gt.json'):
       with open(f'{self.base_dir}/scene_gt.json','r') as ff:
@@ -250,7 +253,7 @@ class BopBaseReader:
       depth = cv2.imread(depth_file,-1)/1e3
     else:
       depth_file = self.color_files[i].replace('rgb','depth').replace('gray','depth')
-      depth = cv2.imread(depth_file,-1)*1e-3*self.bop_depth_scale
+      depth = cv2.imread(depth_file,-1)*1e-3*self.depth_scales.get(self.id_strs[i], self.bop_depth_scale)
     if self.resize!=1:
       depth = cv2.resize(depth, fx=self.resize, fy=self.resize, dsize=None, interpolation=cv2.INTER_NEAREST)
     depth[depth<0.001] = 0
@@ -263,17 +266,21 @@ class BopBaseReader:
     return xyz_map
 
 
-  def get_mask(self, i_frame:int, ob_id:int, type='mask_visib'):
+  def get_mask(self, i_frame:int, ob_id:int, type='mask_visib', gt_id=None):
     '''
     @type: mask_visib (only visible part) / mask (projected mask from whole model)
     '''
-    pos = 0
     name = int(os.path.basename(self.color_files[i_frame]).split('.')[0])
     if self.scene_gt is not None:
-      for k in self.scene_gt[str(name)]:
-        if k['obj_id']==ob_id:
-          break
-        pos += 1
+      annotations = self.scene_gt[str(name)]
+      if gt_id is None:
+        pos = next((j for j, k in enumerate(annotations) if k['obj_id']==ob_id), None)
+        if pos is None:
+          return None
+      else:
+        pos = gt_id
+        if annotations[pos]['obj_id'] != ob_id:
+          raise ValueError(f'GT index {pos} does not correspond to object {ob_id}')
       mask_file = f'{self.base_dir}/{type}/{name:06d}_{pos:06d}.png'
       if not os.path.exists(mask_file):
         logging.info(f'{mask_file} not found')
@@ -283,6 +290,8 @@ class BopBaseReader:
       # mask_file = f'{mask_dir}/{self.id_strs[i_frame]}_{ob_id:06d}.png'
       raise RuntimeError
     mask = cv2.imread(mask_file, -1)
+    if mask is None:
+      return None
     if self.resize!=1:
       mask = cv2.resize(mask, fx=self.resize, fy=self.resize, dsize=None, interpolation=cv2.INTER_NEAREST)
     return mask>0
@@ -439,12 +448,13 @@ class YcbVideoReader(BopBaseReader):
 
     self.ob_ids = np.arange(1,22).astype(int).tolist()
     YCB_VIDEO_DIR = os.getenv('YCB_VIDEO_DIR')
-    names = sorted(os.listdir(f'{YCB_VIDEO_DIR}/models/'))
+    # BOP-only downloads do not include the original PoseCNN model folders.
+    names = sorted(p.name for p in Path(YCB_VIDEO_DIR or base_dir).joinpath('models').glob('*') if p.is_dir())
     self.ob_id_to_names = {}
     self.name_to_ob_id = {}
-    for i,ob_id in enumerate(self.ob_ids):
-      self.ob_id_to_names[ob_id] = names[i]
-      self.name_to_ob_id[names[i]] = ob_id
+    for ob_id, name in zip(self.ob_ids, names):
+      self.ob_id_to_names[ob_id] = name
+      self.name_to_ob_id[name] = ob_id
 
     #if 'BOP' not in self.base_dir:
     #  with open(f'{self.base_dir}/../../keyframe.txt','r') as ff:
@@ -478,11 +488,11 @@ class YcbVideoReader(BopBaseReader):
         pass
 
   def get_gt_mesh_file(self, ob_id):
-    if 'BOP' in self.base_dir:
-      mesh_file = os.path.abspath(f'{self.base_dir}/../../ycbv_models/models/obj_{ob_id:06d}.ply')
-    else:
-      mesh_file = f'{self.base_dir}/../../ycbv_models/models/obj_{ob_id:06d}.ply'
-    return mesh_file
+    root = Path(self.base_dir).parent.parent
+    models = root / 'ycbv_models' / 'models'
+    if not (models / 'models_info.json').is_file():
+      models = root / 'models'
+    return str(models / f'obj_{ob_id:06d}.ply')
 
 
   def get_gt_mesh(self, ob_id:int, get_posecnn_version=False):

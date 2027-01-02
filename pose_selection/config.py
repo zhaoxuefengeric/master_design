@@ -1,9 +1,31 @@
-"""Load the small, self-contained LM-O ablation matrix."""
+"""Load and validate the first-round ablation matrix."""
 import math
 import re
 from pathlib import Path
 
 import yaml
+
+
+def add_ablation_args(parser, dataset):
+    parser.add_argument("--config", help=f"Ablation YAML (default: param/{dataset}.yaml)")
+    parser.add_argument("--experiment", help="all or a group name, e.g. soft_16")
+    parser.add_argument("--num_frames", type=int, help="Total images across scenes, -1 for all")
+    parser.add_argument("--output_dir", help="Override the ablation output root")
+    parser.add_argument("--eval_models", help="BOP models_eval directory or models ZIP")
+
+
+def parse_ablation(parser, opt, dataset):
+    if not (opt.config or opt.experiment):
+        if opt.output_dir or opt.eval_models or opt.num_frames is not None:
+            parser.error("--num_frames, --output_dir and --eval_models require --experiment or --config")
+        return None
+    if opt.use_reconstructed_mesh:
+        parser.error("First-round ablation requires CAD meshes (--use_reconstructed_mesh 0)")
+    path = opt.config or Path(__file__).resolve().parents[1] / "param" / f"{dataset}.yaml"
+    try:
+        return load_config(path, opt.experiment or "all", opt.num_frames, opt.output_dir)
+    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as exc:
+        parser.error(f"Invalid ablation configuration: {exc}")
 
 
 def load_config(path, experiment="all", num_frames=None, output_dir=None):

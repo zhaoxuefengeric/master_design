@@ -1,4 +1,4 @@
-"""LM-O post-inference metrics. All point clouds and translations are in metres."""
+"""BOP post-inference diagnostics. All point clouds and translations are in metres."""
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -22,7 +22,7 @@ def evaluation_vertices(source, obj, mesh):
     return np.asarray(model.vertices, dtype=np.float64) / 1000.
 
 
-class LmoMetric:
+class PoseMetric:
     """Test ADD or directed ADD-S < 0.1D for the ScoreNet winner and its set."""
     def __init__(self, xyz, diameter, symmetric):
         self.xyz = np.asarray(xyz, dtype=np.float64)
@@ -70,3 +70,6 @@ class LmoMetric:
                 d = np.linalg.norm(self.xyz @ diff[i]+t[i]-gt[:3,3], axis=1)
             correct[i] = d.mean() < self.limit
         return int(correct[0]), int(correct.any())
+
+
+LmoMetric = PoseMetric  # Backwards compatibility for the LM-O analysis scripts.

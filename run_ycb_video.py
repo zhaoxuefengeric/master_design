@@ -14,6 +14,7 @@ from estimater import *
 code_dir = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(f'{code_dir}/mycpp/build')
 import yaml
+from pose_selection.config import add_ablation_args, parse_ablation
 
 
 def get_mask(reader, i_frame, ob_id, detect_type):
@@ -79,20 +80,24 @@ def run_pose_estimation_worker(reader, i_frames, est:FoundationPose, debug=False
   return result
 
 
-def run_pose_estimation():
+def run_pose_estimation(ablation=None):
   wp.force_load(device='cuda')
-  video_dirs = sorted(glob.glob(f'{opt.ycbv_dir}/test/*'))
   res = NestDict()
 
   debug = opt.debug
   use_reconstructed_mesh = opt.use_reconstructed_mesh
   debug_dir = opt.debug_dir
 
-  reader_tmp = YcbVideoReader(video_dirs[0])
   glctx = dr.RasterizeCudaContext()
-  mesh_tmp = trimesh.primitives.Box(extents=np.ones((3)), transform=np.eye(4))
+  mesh_tmp = trimesh.primitives.Box(extents=np.ones((3)), transform=np.eye(4)).to_mesh()
   est = FoundationPose(model_pts=mesh_tmp.vertices.copy(), model_normals=mesh_tmp.vertex_normals.copy(), symmetry_tfs=None, mesh=mesh_tmp, scorer=None, refiner=None, glctx=glctx, debug_dir=debug_dir, debug=debug)
 
+  if ablation is not None:
+    from pose_selection.ablation import run_dataset
+    return run_dataset('ycbv', opt.ycbv_dir, YcbVideoReader, est, ablation, opt.eval_models)
+
+  video_dirs = sorted(glob.glob(f'{opt.ycbv_dir}/test/*'))
+  reader_tmp = YcbVideoReader(video_dirs[0])
   ob_ids = reader_tmp.ob_ids
 
   for ob_id in ob_ids:
@@ -139,11 +144,13 @@ if __name__=='__main__':
   parser.add_argument('--ref_view_dir', type=str, default="/mnt/9a72c439-d0a7-45e8-8d20-d7a235d02763/DATASET/YCB_Video/bowen_addon/ref_views_16")
   parser.add_argument('--debug', type=int, default=0)
   parser.add_argument('--debug_dir', type=str, default=f'{code_dir}/debug')
+  add_ablation_args(parser, 'ycbv')
   opt = parser.parse_args()
+  ablation = parse_ablation(parser, opt, 'ycbv')
   os.environ["YCB_VIDEO_DIR"] = opt.ycbv_dir
 
   set_seed(0)
 
   detect_type = 'mask'   # mask / box / detected
 
-  run_pose_estimation()
+  run_pose_estimation(ablation)
